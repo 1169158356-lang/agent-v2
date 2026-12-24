@@ -1,0 +1,14 @@
+{
+  "updated_at": "2026-12-24T18:55:56",
+  "symbols": [
+    "BTC/USDT",
+    "ETH/USDT"
+  ],
+  "timeframe": "15m",
+  "models": [
+    "deepseek"
+  ],
+  "logs": [],
+  "ideas": [],
+  "validations": []
+}
