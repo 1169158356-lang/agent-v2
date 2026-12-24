@@ -163,10 +163,10 @@ canvas{display:block;width:100%;touch-action:none}
       <button onclick="zoomChart(-1)">−</button>
       <button onclick="resetView()" style="font-size:10px">复</button>
     </div>
-    <canvas id="cvMain" height="320"></canvas>
+    <canvas id="cvMain"></canvas>
   </div>
   <div class="chart-box" style="margin-top:5px">
-    <canvas id="cvInd" height="145"></canvas>
+    <canvas id="cvInd"></canvas>
   </div>
   <div class="row mu" style="padding:4px 2px">
     <span id="maTxt">MA7 / MA20 / MA25 / MA99</span>
@@ -294,13 +294,13 @@ let S={
  tf:localStorage.getItem('a_tf')||'15m',
  focus:ls('a_focus',['BTC/USDT']),
  key:localStorage.getItem('a_key')||'',
- cs:[],src:'',score:null,
+ cs:[],src:'初始化',score:null,
  vc:55, vs:0, follow:true, lockRange:null,
  lev:20, auto:true,
  eq:parseFloat(localStorage.getItem('sim_eq')||'1000'),
  pos:ls('sim_pos',null), hist:ls('sim_hist',[]),
  lastPx:0, news:[], onlyHigh:false, pending:null,
- notified:{}, lastAutoCheck:0, aiTimer:0
+ notified:{}, lastAutoCheck:0
 };
 
 const fp=n=>!isFinite(n)?'--':(n>=1000?n.toFixed(1):(n>=10?n.toFixed(2):(n>=1?n.toFixed(3):(n>=0.01?n.toFixed(4):n.toFixed(6)))));
@@ -402,14 +402,12 @@ function synth(sym){
 
 async function getRealK(sym,tf){
  let m=meta(sym);
- // Binance spot
  if(m.bin){
   try{
    let r=await ft(`https://data-api.binance.vision/api/v3/klines?symbol=${m.bin}&interval=${tf}&limit=200`);
    if(r.ok){let a=await r.json();if(a?.length)return{src:'币安实时',cs:a.map(x=>({t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5]}))}}
   }catch(e){}
  }
- // OKX
  if(m.okx){
   let ot={'1m':'1m','5m':'5m','15m':'15m','30m':'30m','1h':'1H','4h':'4H','1d':'1D'}[tf];
   try{
@@ -417,7 +415,6 @@ async function getRealK(sym,tf){
    if(r.ok){let j=await r.json();if(j.data?.length)return{src:'欧易实时',cs:j.data.reverse().map(x=>({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5]}))}}
   }catch(e){}
  }
- // Yahoo
  if(m.yahoo){
   let iv=tf==='1d'?'1d':(tf==='4h'?'60m':(tf==='1h'?'60m':tf));
   let rg=tf==='1d'?'1y':((tf==='4h'||tf==='1h')?'1mo':'5d');
@@ -436,7 +433,6 @@ async function getRealK(sym,tf){
    }
   }catch(e){}
  }
- // 后台 data.json
  try{
   let r=await ft('./data.json?t='+Date.now(),1800);
   if(r.ok){let j=await r.json();if(j.snapshots?.[sym]?.length)return{src:'后台快照',cs:j.snapshots[sym]}}
@@ -444,15 +440,20 @@ async function getRealK(sym,tf){
  return null;
 }
 
-/* ============ Canvas 引擎 ============ */
-function fitCanvas(cv){
- let d=devicePixelRatio||1,r=cv.getBoundingClientRect(),w=r.width||innerWidth-20,h=+cv.getAttribute('height');
- if(cv.width!==Math.floor(w*d)||cv.height!==Math.floor(h*d)){
-  cv.width=w*d;cv.height=h*d;cv.style.height=h+'px';
- }
- let x=cv.getContext('2d');x.setTransform(d,0,0,d,0,0);
+/* ============ Canvas 引擎（固定高度，不膨胀） ============ */
+function fitCanvas(cv, logicalH){
+ const d=window.devicePixelRatio||1;
+ const r=cv.getBoundingClientRect();
+ const w=Math.max(200, Math.floor(r.width||window.innerWidth-36));
+ const h=logicalH;
+ const bw=Math.floor(w*d), bh=Math.floor(h*d);
+ if(cv.width!==bw||cv.height!==bh){cv.width=bw;cv.height=bh;}
+ cv.style.height=h+'px';
+ const x=cv.getContext('2d');
+ x.setTransform(d,0,0,d,0,0);
  return{x,w,h};
 }
+
 function getVisible(){
  let len=S.cs.length;
  if(!len)return{vs:0,vc:0,sl:[]};
@@ -464,11 +465,12 @@ function getVisible(){
 }
 
 function drawMain(){
- let {x,w,h}=fitCanvas($('cvMain'));x.clearRect(0,0,w,h);
- let {vc,sl}=getVisible();
+ const {x,w,h}=fitCanvas($('cvMain'),310);
+ x.clearRect(0,0,w,h);
+ const {vc,sl}=getVisible();
  if(!vc||!sl.length)return;
 
- let pR=56,pL=6,pT=10,pB=18,cw=w-pR-pL,ch=h-pT-pB;
+ const pR=56,pL=6,pT=10,pB=18,cw=w-pR-pL,ch=h-pT-pB;
  let mn=1e99,mx=-1e99;
  sl.forEach(k=>{
   mn=Math.min(mn,k.l);mx=Math.max(mx,k.h);
@@ -479,13 +481,12 @@ function drawMain(){
   mx=Math.max(mx,S.pos.entry,S.pos.liq,S.pos.stop);
  }
 
- // 固定窗：只有在切换/复位/突破范围5%才重算，避免每2秒上下跳
  if(!S.lockRange || S.lockRange.sym!==S.sym || S.lockRange.tf!==S.tf){
   S.lockRange={sym:S.sym,tf:S.tf,min:mn,max:mx};
  }else{
   const rng=S.lockRange.max-S.lockRange.min||1;
-  if(mn < S.lockRange.min - rng*0.02) S.lockRange.min=mn;
-  if(mx > S.lockRange.max + rng*0.02) S.lockRange.max=mx;
+  if(mn < S.lockRange.min - rng*0.08) S.lockRange.min=mn;
+  if(mx > S.lockRange.max + rng*0.08) S.lockRange.max=mx;
  }
  let lo=S.lockRange.min, hi=S.lockRange.max;
  let rg=(hi-lo)||Math.abs(hi)||1;
@@ -495,8 +496,7 @@ function drawMain(){
  const Y=p=>pT+(hi-p)/rg*ch;
  const X=i=>pL+(i+.5)/vc*cw;
 
- // 网格
- x.strokeStyle='rgba(148,163,184,.09)';x.lineWidth=1;
+ x.strokeStyle='rgba(148,163,184,.1)';x.lineWidth=1;
  x.font='10px -apple-system';x.fillStyle='#7d8fa8';
  for(let i=0;i<=4;i++){
   const yy=pT+ch*i/4;
@@ -504,7 +504,6 @@ function drawMain(){
   x.fillText(fp(hi-rg*i/4),pL+cw+4,yy+3);
  }
 
- // K线
  const bw=Math.max(2,Math.min(10,cw/vc*0.68));
  sl.forEach((k,i)=>{
   const xx=X(i),up=k.c>=k.o;
@@ -515,7 +514,6 @@ function drawMain(){
   x.fillRect(xx-bw/2,y1,bw,Math.max(1,y2-y1));
  });
 
- // 均线：MA20加粗青色
  const lines=[['m7','#f0b90b',1],['m20','#22d3ee',1.8],['m25','#3b82f6',1],['m99','#a855f7',1]];
  lines.forEach(([key,col,lw])=>{
   x.strokeStyle=col;x.lineWidth=lw;x.beginPath();
@@ -528,15 +526,13 @@ function drawMain(){
   x.stroke();
  });
 
- // 持仓标记
  if(S.pos&&S.pos.sym===S.sym){
   const p=S.pos;
-  const marks=[
+  [
    [p.entry,'#f0b90b',(p.side==='LONG'?'买':'卖')+' '+fp(p.entry)],
    [p.liq,'#ea3943','强平 '+fp(p.liq)],
    [p.stop,'#ef4444','止损 '+fp(p.stop)]
-  ];
-  marks.forEach(([pr,col,lb])=>{
+  ].forEach(([pr,col,lb])=>{
    if(pr<lo||pr>hi)return;
    const yy=Y(pr);
    x.strokeStyle=col;x.setLineDash([4,3]);
@@ -552,51 +548,46 @@ function drawMain(){
 }
 
 function drawInd(){
- let {x,w,h}=fitCanvas($('cvInd'));x.clearRect(0,0,w,h);
- let {vc,sl}=getVisible();
+ const {x,w,h}=fitCanvas($('cvInd'),146);
+ x.clearRect(0,0,w,h);
+ const {vc,sl}=getVisible();
  if(!vc||!sl.length)return;
 
- let pL=6,pR=56,pT=6,pB=8,cw=w-pR-pL,ch=h-pT-pB;
+ const pL=6,pR=56,pT=6,pB=8,cw=w-pR-pL,ch=h-pT-pB;
  const X=i=>pL+(i+.5)/vc*cw;
 
- // MACD 上 45%
- let top1=pT, ht1=ch*0.44;
+ // MACD
+ const top1=pT,ht1=ch*0.44;
  let mxa=1e-4;
  sl.forEach(k=>mxa=Math.max(mxa,Math.abs(k.hist||0),Math.abs(k.dif||0),Math.abs(k.dea||0)));
- let mid=top1+ht1/2;
+ const mid=top1+ht1/2;
  const Y1=v=>mid-v/mxa*(ht1/2*0.88);
- x.strokeStyle='rgba(148,163,184,.12)';
+ x.strokeStyle='rgba(148,163,184,.14)';
  x.beginPath();x.moveTo(pL,mid);x.lineTo(pL+cw,mid);x.stroke();
  sl.forEach((k,i)=>{
   const xx=X(i),y0=mid,y1=Y1(k.hist||0);
-  x.fillStyle=(k.hist||0)>=0?'rgba(22,199,132,.7)':'rgba(234,57,67,.7)';
+  x.fillStyle=(k.hist||0)>=0?'rgba(22,199,132,.75)':'rgba(234,57,67,.75)';
   x.fillRect(xx-2,Math.min(y0,y1),4,Math.abs(y1-y0));
  });
  [['dif','#f0b90b'],['dea','#3b82f6']].forEach(([k,col])=>{
   x.strokeStyle=col;x.lineWidth=1;x.beginPath();
-  sl.forEach((q,i)=>{
-   const xx=X(i),yy=Y1(q[k]||0);
-   i?x.lineTo(xx,yy):x.moveTo(xx,yy);
-  });
+  sl.forEach((q,i)=>{const xx=X(i),yy=Y1(q[k]||0);i?x.lineTo(xx,yy):x.moveTo(xx,yy)});
   x.stroke();
  });
 
- // KDJ 下 50%
- let top2=pT+ch*0.50, ht2=ch*0.48;
+ // KDJ
+ const top2=pT+ch*0.50,ht2=ch*0.48;
  const Y2=v=>top2+(100-Math.max(-20,Math.min(120,v)))/140*ht2;
- x.fillStyle='rgba(22,199,132,.06)';x.fillRect(pL,Y2(20),cw,Y2(-20)-Y2(20));
- x.fillStyle='rgba(234,57,67,.06)';x.fillRect(pL,Y2(120),cw,Y2(80)-Y2(120));
- x.strokeStyle='rgba(148,163,184,.12)';[20,80].forEach(lv=>{
+ x.fillStyle='rgba(22,199,132,.07)';x.fillRect(pL,Y2(20),cw,Y2(-20)-Y2(20));
+ x.fillStyle='rgba(234,57,67,.07)';x.fillRect(pL,Y2(120),cw,Y2(80)-Y2(120));
+ x.strokeStyle='rgba(148,163,184,.14)';[20,80].forEach(lv=>{
   const yy=Y2(lv);x.setLineDash([3,3]);
   x.beginPath();x.moveTo(pL,yy);x.lineTo(pL+cw,yy);x.stroke();
   x.setLineDash([]);
  });
  [['k','#f0b90b'],['d','#3b82f6'],['j','#a855f7']].forEach(([k,col])=>{
   x.strokeStyle=col;x.lineWidth=1;x.beginPath();
-  sl.forEach((q,i)=>{
-   const xx=X(i),yy=Y2(q[k]||50);
-   i?x.lineTo(xx,yy):x.moveTo(xx,yy);
-  });
+  sl.forEach((q,i)=>{const xx=X(i),yy=Y2(q[k]||50);i?x.lineTo(xx,yy):x.moveTo(xx,yy)});
   x.stroke();
  });
 
@@ -608,8 +599,8 @@ function drawAll(){drawMain();drawInd()}
 
 function zoomChart(dir){
  let {vc}=getVisible();
- let nvc=dir>0?Math.max(20,Math.floor(vc*0.82)):Math.min(120,Math.ceil(vc*1.22));
- S.vc=nvc;
+ S.vc=dir>0?Math.max(20,Math.floor(vc*0.82)):Math.min(120,Math.ceil(vc*1.22));
+ S.lockRange=null;
  drawAll();
 }
 function resetView(){
@@ -617,10 +608,9 @@ function resetView(){
  drawAll();
 }
 
-/* 触摸横拖 + 缩放 */
 function bindTouch(id){
  const el=$(id);
- let drag=false,lx=0,startX=0,moved=false,pinch=0,startDist=0,startVC=55;
+ let drag=false,lx=0,startX=0,moved=false,startDist=0,startVC=55;
 
  el.addEventListener('touchstart',e=>{
   if(e.touches.length===1){
@@ -640,8 +630,8 @@ function bindTouch(id){
    const dx=e.touches[0].clientX-e.touches[1].clientX;
    const dy=e.touches[0].clientY-e.touches[1].clientY;
    const dist=Math.hypot(dx,dy)||1;
-   const scale=startDist/dist;
-   S.vc=Math.max(20,Math.min(120,Math.round(startVC*scale)));
+   S.vc=Math.max(20,Math.min(120,Math.round(startVC*startDist/dist)));
+   S.lockRange=null;
    drawAll();
    return;
   }
@@ -651,8 +641,7 @@ function bindTouch(id){
   if(Math.abs(x-startX)>4)moved=true;
   if(moved){
    e.preventDefault();
-   const len=S.cs.length;
-   const {vc,vs}=getVisible();
+   const len=S.cs.length,{vc,vs}=getVisible();
    const cw=el.getBoundingClientRect().width-62;
    const pxPerBar=Math.max(2,cw/vc);
    const shift=Math.round(-dx/pxPerBar);
@@ -665,12 +654,11 @@ function bindTouch(id){
  },{passive:false});
 
  el.addEventListener('touchend',()=>{
-  drag=false;pinch=0;
+  drag=false;
   const len=S.cs.length,{vc,vs}=getVisible();
   if(vs+vc>=len-1)S.follow=true;
  });
 
- // 桌面鼠标拖动
  let mdrag=false,mlx=0;
  el.addEventListener('mousedown',e=>{mdrag=true;mlx=e.clientX});
  window.addEventListener('mousemove',e=>{
@@ -702,7 +690,7 @@ function renderLev(){
 function renderPrice(){
  if(!S.cs.length)return;
  let a=S.cs[S.cs.length-1],b=S.cs[Math.max(0,S.cs.length-90)],chg=(a.c-b.c)/b.c*100;
- $('symBox').innerHTML=`${S.sym} <small>${S.src}</small>`;
+ $('symBox').innerHTML=`${S.sym} <small id="srcTag">${S.src}</small>`;
  let el=$('px');el.textContent=fp(a.c);
  el.className=S.lastPx?(a.c>=S.lastPx?'upT':'dnT'):'';
  S.lastPx=a.c;
@@ -1006,17 +994,18 @@ async function sendChat(){
  addStaff(localAns(v));
 }
 
-/* ============ 行情加载：先出图，再换真实 ============ */
+/* ============ 行情加载：先兜底秒出，再换真实 ============ */
 async function loadMarket(){
- // 1) 立即渲染兜底数据，保证秒开不空白
+ // 1) 立即兜底出图
  S.src='兜底演示';
  S.cs=enrich(synth(S.sym));
  S.follow=true;S.vc=Math.min(55,S.cs.length);S.vs=Math.max(0,S.cs.length-S.vc);
+ S.lockRange=null;
  S.score=scoreNow();
  renderStrip();renderTF();renderLev();renderPrice();renderScore();drawAll();renderSim();
 
- // 2) 后台拉真实行情
- $('srcTag').textContent='拉取实时...';
+ // 2) 拉真实
+ const tag=$('srcTag'); if(tag) tag.textContent='拉取实时...';
  try{
   let real=await getRealK(S.sym,S.tf);
   if(real&&real.cs&&real.cs.length){
@@ -1043,33 +1032,4 @@ async function tick(){
  try{
   let real=await getRealK(S.sym,S.tf);
   if(real&&real.cs&&real.cs.length){
-   S.src=real.src;
-   S.cs=enrich(real.cs);
-   S.score=scoreNow();
-   renderPrice();renderScore();drawAll();
-   autoTick();checkAlert();renderSim();
-  }
- }catch(e){}
-}
-
-/* ============ 启动 ============ */
-(function init(){
- renderStrip();renderTF();renderLev();renderNews();renderSim();
- bindTouch('cvMain');bindTouch('cvInd');
- addStaff('AI员工已启动：本地引擎已加载，先显示K线，实时行情返回后自动替换；支持横拖/缩放/固定窗。');
-
- (async()=>{
-  try{
-   let r=await ft('./data.json?t='+Date.now(),1800);
-   if(r.ok){let j=await r.json();if(j.news?.length)S.news=j.news;renderNews()}
-  }catch(e){}
-  await loadMarket();
-  setInterval(tick,2000);
-  setInterval(loadLS,15000);
- })();
-
- addEventListener('resize',()=>drawAll());
-})();
-</script>
-</body>
-</html>
+   S.src=real.src
