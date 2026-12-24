@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-24T18:55:56",
+  "updated_at": "2026-12-24T19:00:40",
   "symbols": [
     "BTC/USDT",
     "ETH/USDT"
@@ -8,7 +8,84 @@
   "models": [
     "deepseek"
   ],
-  "logs": [],
-  "ideas": [],
-  "validations": []
+  "logs": [
+    {
+      "id": 1,
+      "created_at": "2026-12-24T19:00:38",
+      "symbol": "BTC/USDT",
+      "timeframe": "15m",
+      "trigger_reason": "手动强制测试",
+      "model_outputs": [
+        {
+          "model": "deepseek",
+          "ok": true,
+          "direction_score": -2.0,
+          "sections": {
+            "信号评估": "看空；置信度：中；价格自49974高点回落，MACD柱状图深度转负且KDJ-J跌至负值，短期动能明显走弱，LONG方向与指标信号相悖。",
+            "风险提示": "当前处于15m级别快速下跌后的低位（KDJ-J=-6.14已进入超卖区），可能出现技术性反弹；ATR=323.79显示波动较大，追空易被反抽扫损；临近尾盘成交量骤降（最后K线V=4.89），流动性不足可能放大滑点。",
+            "新猜想": "猜想未回测，不可实盘：KDJ-J为负且价格在48669附近缩量企稳，若下一根15m K线收阳且成交量回升，可能形成短线超卖反弹，目标看向49000-49200区域；但MACD柱状图仍深度为负，反弹力度或有限。",
+            "判断依据": "1. MACD=70.10低于Signal=235.73，Hist=-165.63深度为负，动能转空；2. KDJ三线均处低位（K=20.59、D=33.96、J=-6.14），J值负值显示短期超卖但趋势仍向下；3. 价格从49974.9高点回落至48669.2，跌幅约2.6%，连续阴线后仅尾盘缩量止跌；4. 最近K线成交量急剧萎缩（4.89），反弹缺乏量能确认；5. ATR=323.79，波动区间较大，方向信号需谨慎对待。"
+          }
+        },
+        {
+          "__summary__": {
+            "raw_decision": "SHORT",
+            "raw_score": -2.0,
+            "final_decision": "WAIT",
+            "combined_reason": "历史验证无有效样本，拒绝执行",
+            "confidence": "LOW",
+            "validation_accuracy": null
+          }
+        }
+      ],
+      "total_score": -2.0,
+      "final_decision": "WAIT",
+      "risk_passed": 0,
+      "risk_reason": "历史验证无有效样本，拒绝执行",
+      "entry_price": null,
+      "stop_loss": null,
+      "take_profit": null,
+      "position_pct": null,
+      "leverage": null,
+      "intraday_only": 0
+    }
+  ],
+  "ideas": [
+    {
+      "id": 1,
+      "created_at": "2026-12-24T19:00:34",
+      "symbol": "BTC/USDT",
+      "timeframe": "15m",
+      "source_model": "deepseek",
+      "idea": "猜想未回测，不可实盘：KDJ-J为负且价格在48669附近缩量企稳，若下一根15m K线收阳且成交量回升，可能形成短线超卖反弹，目标看向49000-49200区域；但MACD柱状图仍深度为负，反弹力度或有限。",
+      "status": "UNBACKTESTED",
+      "note": "猜想未回测，不可实盘",
+      "used_in_live": 0
+    }
+  ],
+  "validations": [
+    {
+      "id": 1,
+      "created_at": "2026-12-24T19:00:38",
+      "symbol": "BTC/USDT",
+      "timeframe": "15m",
+      "total_candidates": 1,
+      "evaluated": 1,
+      "valid_predictions": 0,
+      "hits": 0,
+      "accuracy": null,
+      "report": "历史验证 [BTC/USDT] 候选=1 有效预测=0 命中=0 准确率=N/A",
+      "per_model_accuracy": {},
+      "records": [
+        {
+          "idx": 100,
+          "actual": "LONG",
+          "ret": 0.006463,
+          "decision": "WAIT",
+          "total_score": 0.0,
+          "hit": false
+        }
+      ]
+    }
+  ]
 }
