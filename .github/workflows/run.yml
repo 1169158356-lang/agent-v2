@@ -19,9 +19,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install ccxt httpx
-      - run: python agent.py
+      - run: python -c "import agent; agent.detect_candidate=lambda rows:dict(reasons=['手动强制测试'],direction_hint='LONG'); agent.main()"
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          MAX_CANDIDATES: "1"
       - name: Save data
         run: |
           git config user.name "github-actions"
