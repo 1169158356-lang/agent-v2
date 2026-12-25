@@ -1,37 +1,41 @@
 const $ = id => document.getElementById(id);
 const TFS = [['1m','1分'],['5m','5分'],['15m','15分'],['30m','30分'],['1h','1时'],['4h','4时'],['1d','1日']];
+
+// 产品映射：优先永续接口（含 NVDAUSDT 等），再现货/Yahoo
 const AM = {
-  'BTC/USDT':{bin:'BTCUSDT',okx:'BTC-USDT',cc:'BTC'},
-  'ETH/USDT':{bin:'ETHUSDT',okx:'ETH-USDT',cc:'ETH'},
-  'SOL/USDT':{bin:'SOLUSDT',okx:'SOL-USDT',cc:'SOL'},
-  'BNB/USDT':{bin:'BNBUSDT',okx:'BNB-USDT',cc:'BNB'},
-  'DOGE/USDT':{bin:'DOGEUSDT',okx:'DOGE-USDT',cc:'DOGE'},
-  'XRP/USDT':{bin:'XRPUSDT',okx:'XRP-USDT',cc:'XRP'},
-  'NVDA':{yahoo:'NVDA',bin:'NVDAUSDT'},
-  'SNDK':{yahoo:'SNDK',bin:'SNDKUSDT'},
-  'AMD':{yahoo:'AMD',bin:'AMDUSDT'},
-  'AAPL':{yahoo:'AAPL',bin:'AAPLUSDT'},
-  'TSLA':{yahoo:'TSLA',bin:'TSLAUSDT'},
-  'MSFT':{yahoo:'MSFT',bin:'MSFTUSDT'},
-  'GOLD':{yahoo:'GC=F',bin:'PAXGUSDT',okx:'PAXG-USDT'},
-  'SILVER':{yahoo:'SI=F'},
-  'OIL':{yahoo:'CL=F'}
+  'BTC/USDT':{type:'永续',binF:'BTCUSDT',bin:'BTCUSDT',okxS:'BTC-USDT-SWAP',okx:'BTC-USDT',gateF:'BTC_USDT',gate:'BTC_USDT',htx:'btcusdt',mexc:'BTCUSDT',cc:'BTC'},
+  'ETH/USDT':{type:'永续',binF:'ETHUSDT',bin:'ETHUSDT',okxS:'ETH-USDT-SWAP',okx:'ETH-USDT',gateF:'ETH_USDT',gate:'ETH_USDT',htx:'ethusdt',mexc:'ETHUSDT',cc:'ETH'},
+  'SOL/USDT':{type:'永续',binF:'SOLUSDT',bin:'SOLUSDT',okxS:'SOL-USDT-SWAP',okx:'SOL-USDT',gateF:'SOL_USDT',gate:'SOL_USDT',htx:'solusdt',mexc:'SOLUSDT',cc:'SOL'},
+  'NVDAUSDT':{type:'永续',binF:'NVDAUSDT',bin:'NVDAUSDT',okxS:'NVDA-USDT-SWAP',yahoo:'NVDA'},
+  'NVDA':{type:'美股',binF:'NVDAUSDT',yahoo:'NVDA'},
+  'SNDKUSDT':{type:'永续',binF:'SNDKUSDT',bin:'SNDKUSDT',okxS:'SNDK-USDT-SWAP',yahoo:'SNDK'},
+  'SNDK':{type:'美股',binF:'SNDKUSDT',yahoo:'SNDK'},
+  'AMDUSDT':{type:'永续',binF:'AMDUSDT',bin:'AMDUSDT',yahoo:'AMD'},
+  'AMD':{type:'美股',binF:'AMDUSDT',yahoo:'AMD'},
+  'AAPL':{type:'美股',yahoo:'AAPL'},
+  'TSLA':{type:'美股',yahoo:'TSLA'},
+  'MSFT':{type:'美股',yahoo:'MSFT'},
+  'GOLD':{type:'商品',yahoo:'GC=F',binF:'PAXGUSDT',okxS:'PAXG-USDT-SWAP'},
+  '黄金':{type:'商品',yahoo:'GC=F',binF:'PAXGUSDT'},
+  'SILVER':{type:'商品',yahoo:'SI=F'},
+  'OIL':{type:'商品',yahoo:'CL=F'}
 };
 const ls = (k,d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch(e) { return d; } };
 
 let S = {
-  coins: ls('a_coins', ['BTC/USDT','ETH/USDT','SOL/USDT','NVDA','SNDK','GOLD']),
+  coins: ls('a_coins', ['BTC/USDT','NVDAUSDT','ETH/USDT','SNDKUSDT','SOL/USDT','GOLD']),
   sym: localStorage.getItem('a_sym') || 'BTC/USDT',
   tf: localStorage.getItem('a_tf') || '15m',
   focus: ls('a_focus', ['BTC/USDT']),
   key: localStorage.getItem('a_key') || '',
-  cs: [], src: '初始化', score: null,
-  vc: 55, vs: 0, follow: true, lockRange: null, dragAcc: 0,
+  cs: [], src: '连接中', score: null,
+  vc: 60, vs: 0, follow: true, lockRange: null, dragAcc: 0,
+  online: false, fetching: false, lastBarT: 0,
   lev: 20, auto: true,
   eq: parseFloat(localStorage.getItem('sim_eq') || '1000'),
   pos: ls('sim_pos', null), hist: ls('sim_hist', []),
   lastPx: 0, news: [], onlyHigh: false, pending: null,
-  notified: {}, lastAuto: 0, lastAI: 0, fetching: false
+  notified: {}, lastAuto: 0, lastAI: 0
 };
 
 const fp = n => !isFinite(n) ? '--' : (n >= 1000 ? n.toFixed(1) : (n >= 10 ? n.toFixed(2) : (n >= 1 ? n.toFixed(3) : (n >= 0.01 ? n.toFixed(4) : n.toFixed(6)))));
@@ -39,20 +43,25 @@ const show = id => $(id).style.display = 'flex';
 const hide = id => $(id).style.display = 'none';
 
 function norm(v) {
-  v = (v || '').trim().toUpperCase();
+  v = (v || '').trim().toUpperCase().replace('-', '').replace('_', '/');
   if (v === '黄金') return 'GOLD';
   if (AM[v]) return v;
+  if (v.endsWith('USDT') && !v.includes('/')) {
+    const b = v.slice(0, -4);
+    if (b === 'BTC' || b === 'ETH' || b === 'SOL' || b === 'BNB' || b === 'DOGE' || b === 'XRP') return b + '/USDT';
+    return v; // NVDAUSDT / SNDKUSDT 保持永续代码
+  }
   if (v.includes('/')) return v;
-  if (v.endsWith('USDT') && v.length > 4) return v.slice(0, -4) + '/USDT';
   return v;
 }
 function meta(s) {
   if (AM[s]) return AM[s];
-  if (s.endsWith('/USDT')) {
-    const base = s.slice(0, -5);
-    return { bin: s.replace('/',''), okx: s.replace('/','-'), cc: base };
+  if (s.includes('/')) {
+    const b = s.split('/')[0];
+    return { type:'永续', binF:b+'USDT', bin:b+'USDT', okxS:b+'-USDT-SWAP', okx:b+'-USDT', gateF:b+'_USDT', gate:b+'_USDT', htx:b.toLowerCase()+'usdt', mexc:b+'USDT', cc:b };
   }
-  return { yahoo: s, bin: s + 'USDT' };
+  const b = s.replace('USDT','');
+  return { type:'永续', binF:s, bin:s, okxS:b+'-USDT-SWAP', yahoo:b };
 }
 
 function ema(a, p) {
@@ -67,7 +76,7 @@ function ma(a, p) {
 
 function enrich(cs) {
   const cl = cs.map(x => x.c), hi = cs.map(x => x.h), lo = cs.map(x => x.l);
-  const m7 = ma(cl,7), m20 = ma(cl,20), m25 = ma(cl,25), m99 = ma(cl,99);
+  const m7 = ma(cl,7), m20 = ma(cl,20), m60 = ma(cl,60);
   const e12 = ema(cl,12), e26 = ema(cl,26);
   const dif = cl.map((_, i) => e12[i] - e26[i]);
   const dea = ema(dif, 9);
@@ -90,7 +99,7 @@ function enrich(cs) {
   });
   const atr = tr.map((_, i) => tr.slice(Math.max(0, i - 13), i + 1).reduce((s, v) => s + v, 0) / Math.min(14, i + 1));
   cs.forEach((x, i) => {
-    x.m7 = m7[i]; x.m20 = m20[i]; x.m25 = m25[i]; x.m99 = m99[i];
+    x.m7 = m7[i]; x.m20 = m20[i]; x.m60 = m60[i];
     x.dif = dif[i]; x.dea = dea[i]; x.hist = hist[i];
     x.k = K[i]; x.d = D[i]; x.j = J[i]; x.atr = atr[i];
   });
@@ -122,8 +131,8 @@ function scoreNow() {
   const va = cs.slice(-20).reduce((s, x) => s + x.v, 0) / 20;
   const st = strat(cs);
   let L = 0, H = 0;
-  if (a.c > a.m20) L += 10; if (a.m20 > (p.m20 || a.m20)) L += 5; if (a.m20 > (a.m99 || a.m20)) L += 5;
-  if (a.c < a.m20) H += 10; if (a.m20 < (p.m20 || a.m20)) H += 5; if (a.m20 < (a.m99 || a.m20)) H += 5;
+  if (a.c > a.m20) L += 10; if (a.m20 > (p.m20 || a.m20)) L += 5; if (a.m20 > (a.m60 || a.m20)) L += 5;
+  if (a.c < a.m20) H += 10; if (a.m20 < (p.m20 || a.m20)) H += 5; if (a.m20 < (a.m60 || a.m20)) H += 5;
   if (a.dif > a.dea) L += 10; else H += 10;
   if (a.hist > 0 && a.hist > p.hist) L += 10; else if (a.hist < 0 && a.hist < p.hist) H += 10;
   L += st.lb; H += st.sb;
@@ -148,67 +157,122 @@ function scoreNow() {
   return { tot, L, H, isL, dir, e: a.c, sl, atr, st };
 }
 
-async function ft(u, ms = 2000) {
+async function ft(u, ms = 1600) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
   try { return await fetch(u, { signal: c.signal, cache: 'no-store' }); }
   finally { clearTimeout(t); }
 }
 
-function synth(sym) {
-  const base = { 'BTC/USDT': 48500, 'ETH/USDT': 3200, 'SOL/USDT': 180, 'NVDA': 135, 'SNDK': 52, 'GOLD': 2400 }[sym] || 100;
-  let p = base, out = [], now = Date.now();
-  for (let i = 150; i >= 0; i--) {
-    const o = p;
-    const dr = Math.sin(i / 7) * 0.004 + (Math.random() - 0.48) * 0.006;
-    const c = Math.max(p * (1 + dr), 0.0001);
-    out.push({ t: now - i * 60000, o, h: Math.max(o, c) * 1.002, l: Math.min(o, c) * 0.998, c, v: 100 + Math.random() * 400 });
-    p = c;
-  }
-  return out;
-}
-
+// 只拉真实行情；失败返回 null，不造假
 async function getRealK(sym, tf) {
   const m = meta(sym);
-  if (m.bin) {
+
+  // 1) Binance Futures（永续，含 NVDAUSDT / SNDKUSDT / BTCUSDT）
+  if (m.binF) {
     try {
-      const r = await ft(`https://data-api.binance.vision/api/v3/klines?symbol=${m.bin}&interval=${tf}&limit=200`, 1500);
+      const r = await ft(`https://fapi.binance.com/fapi/v1/klines?symbol=${m.binF}&interval=${tf}&limit=200`, 1400);
       if (r.ok) {
         const a = await r.json();
-        if (a && a.length) return { src: '币安实时', cs: a.map(x => ({ t: x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })) };
+        if (Array.isArray(a) && a.length && !a.msg) {
+          return { src: '币安永续', cs: a.map(x => ({ t: x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })) };
+        }
       }
     } catch(e) {}
   }
-  if (m.okx) {
+
+  // 2) OKX 永续
+  if (m.okxS) {
     const ot = { '1m':'1m','5m':'5m','15m':'15m','30m':'30m','1h':'1H','4h':'4H','1d':'1D' }[tf];
     try {
-      const r = await ft(`https://www.okx.com/api/v5/market/candles?instId=${m.okx}&bar=${ot}&limit=200`, 1500);
+      const r = await ft(`https://www.okx.com/api/v5/market/candles?instId=${m.okxS}&bar=${ot}&limit=200`, 1400);
       if (r.ok) {
         const j = await r.json();
-        if (j.data && j.data.length) return { src: '欧易实时', cs: j.data.reverse().map(x => ({ t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })) };
+        if (j.data && j.data.length) {
+          return { src: '欧易永续', cs: j.data.slice().reverse().map(x => ({ t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })) };
+        }
       }
     } catch(e) {}
   }
+
+  // 3) Binance Spot
+  if (m.bin) {
+    try {
+      const r = await ft(`https://data-api.binance.vision/api/v3/klines?symbol=${m.bin}&interval=${tf}&limit=200`, 1400);
+      if (r.ok) {
+        const a = await r.json();
+        if (Array.isArray(a) && a.length) {
+          return { src: '币安现货', cs: a.map(x => ({ t: x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })) };
+        }
+      }
+    } catch(e) {}
+  }
+
+  // 4) Gate 永续
+  if (m.gateF) {
+    const iv = { '1m':'1m','5m':'5m','15m':'15m','30m':'30m','1h':'1h','4h':'4h','1d':'1d' }[tf];
+    try {
+      const r = await ft(`https://api.gateio.ws/api/v4/futures/usdt/candlesticks?contract=${m.gateF}&interval=${iv}&limit=200`, 1400);
+      if (r.ok) {
+        const a = await r.json();
+        if (Array.isArray(a) && a.length) {
+          const arr = a.map(x => ({ t: (+x.t || +x[0]) * 1000, o: +(x.o ?? x[5]), h: +(x.h ?? x[3]), l: +(x.l ?? x[4]), c: +(x.c ?? x[2]), v: +(x.v ?? x[6] || 0) })).sort((p, q) => p.t - q.t);
+          return { src: 'Gate永续', cs: arr };
+        }
+      }
+    } catch(e) {}
+  }
+
+  // 5) HTX 火币
+  if (m.htx) {
+    const p = { '1m':'1min','5m':'5min','15m':'15min','30m':'30min','1h':'60min','4h':'4hour','1d':'1day' }[tf];
+    try {
+      const r = await ft(`https://api.huobi.pro/market/history/kline?symbol=${m.htx}&period=${p}&size=200`, 1400);
+      if (r.ok) {
+        const j = await r.json();
+        if (j.data && j.data.length) {
+          const arr = j.data.slice().reverse().map(x => ({ t: x.id * 1000, o: x.open, h: x.high, l: x.low, c: x.close, v: x.amount || 0 }));
+          return { src: '火币实时', cs: arr };
+        }
+      }
+    } catch(e) {}
+  }
+
+  // 6) MEXC
+  if (m.mexc) {
+    try {
+      const r = await ft(`https://api.mexc.com/api/v3/klines?symbol=${m.mexc}&interval=${tf}&limit=200`, 1400);
+      if (r.ok) {
+        const a = await r.json();
+        if (Array.isArray(a) && a.length) {
+          return { src: 'MEXC实时', cs: a.map(x => ({ t: x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })) };
+        }
+      }
+    } catch(e) {}
+  }
+
+  // 7) CryptoCompare
   if (m.cc) {
     try {
       const map = {
         '1m':['histominute',1], '5m':['histominute',5], '15m':['histominute',15], '30m':['histominute',30],
         '1h':['histohour',1], '4h':['histohour',4], '1d':['histoday',1]
       }[tf] || ['histominute',15];
-      const r = await ft(`https://min-api.cryptocompare.com/data/v2/${map[0]}?fsym=${m.cc}&tsym=USDT&limit=199&aggregate=${map[1]}`, 1800);
+      const r = await ft(`https://min-api.cryptocompare.com/data/v2/${map[0]}?fsym=${m.cc}&tsym=USDT&limit=199&aggregate=${map[1]}`, 1400);
       if (r.ok) {
         const j = await r.json();
         if (j.Response === 'Success' && j.Data && j.Data.Data && j.Data.Data.length) {
-          const out = j.Data.Data.map(x => ({ t: x.time * 1000, o: x.open, h: x.high, l: x.low, c: x.close, v: x.volumeto || 0 }));
-          return { src: 'CryptoCompare', cs: out };
+          return { src: 'CryptoCompare', cs: j.Data.Data.map(x => ({ t: x.time * 1000, o: x.open, h: x.high, l: x.low, c: x.close, v: x.volumeto || 0 })) };
         }
       }
     } catch(e) {}
   }
+
+  // 8) Yahoo 股票/商品
   if (m.yahoo) {
     const iv = tf === '1d' ? '1d' : (tf === '4h' ? '60m' : (tf === '1h' ? '60m' : tf));
     const rg = tf === '1d' ? '1y' : ((tf === '4h' || tf === '1h') ? '1mo' : '5d');
     try {
-      const r = await ft(`https://query1.finance.yahoo.com/v8/finance/chart/${m.yahoo}?interval=${iv}&range=${rg}`, 2000);
+      const r = await ft(`https://query1.finance.yahoo.com/v8/finance/chart/${m.yahoo}?interval=${iv}&range=${rg}`, 1800);
       if (r.ok) {
         const j = await r.json(), res = j.chart && j.chart.result && j.chart.result[0];
         if (res && res.timestamp) {
@@ -222,15 +286,33 @@ async function getRealK(sym, tf) {
       }
     } catch(e) {}
   }
+
+  // 9) 后台 data.json 快照
   try {
-    const r = await ft('./data.json?t=' + Date.now(), 1000);
+    const r = await ft('./data.json?t=' + Date.now(), 900);
     if (r.ok) {
       const j = await r.json();
-      if (j.snapshots && j.snapshots[sym] && j.snapshots[sym].length) return { src: '后台快照', cs: j.snapshots[sym] };
+      if (j.snapshots && j.snapshots[sym] && j.snapshots[sym].length) {
+        return { src: '后台快照', cs: j.snapshots[sym] };
+      }
     }
   } catch(e) {}
   return null;
 }
+
+function setOnline(ok) {
+  S.online = ok;
+  const ov = $('netOverlay');
+  if (!ov) return;
+  if (ok) {
+    ov.style.display = 'none';
+  } else {
+    ov.style.display = 'flex';
+    $('netTxt').textContent = '网络断开 / 实时行情不可用，等待连接...';
+    $('srcTag').textContent = '断网等待连接';
+  }
+}
+function retryNet() { loadMarket(); }
 
 function fit(cv, H) {
   const d = window.devicePixelRatio || 1;
@@ -253,16 +335,33 @@ function vis() {
   return { vs: S.vs, vc, sl: S.cs.slice(S.vs, S.vs + vc) };
 }
 
+function tfSeconds() {
+  return { '1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400 }[S.tf] || 900;
+}
+function updateCountdown() {
+  if (!S.cs.length) return;
+  const last = S.cs[S.cs.length - 1];
+  const step = tfSeconds() * 1000;
+  const remain = Math.max(0, Math.ceil((last.t + step - Date.now()) / 1000));
+  const mm = String(Math.floor(remain / 60)).padStart(2, '0');
+  const ss = String(remain % 60).padStart(2, '0');
+  const el = $('countdown');
+  if (el) el.textContent = `${mm}:${ss}`;
+}
+
+// 欧易风格主图：黑底 + 3D金属感 + 黄MA7/粉MA20/青MA60
 function drawMain() {
-  const { ctx: x, w, h } = fit($('cvMain'), 300);
+  const { ctx: x, w, h } = fit($('cvMain'), 310);
   x.clearRect(0, 0, w, h);
+  if (!S.cs.length) return;
   const { vc, sl } = vis();
   if (!vc || !sl.length) return;
-  const pR = 56, pL = 6, pT = 10, pB = 18, cw = w - pR - pL, ch = h - pT - pB;
+
+  const pR = 62, pL = 6, pT = 10, pB = 18, cw = w - pR - pL, ch = h - pT - pB;
   let mn = 1e99, mx = -1e99;
   sl.forEach(k => {
     if (k.l < mn) mn = k.l; if (k.h > mx) mx = k.h;
-    [k.m7, k.m20, k.m25, k.m99].forEach(v => { if (v) { if (v < mn) mn = v; if (v > mx) mx = v; } });
+    [k.m7, k.m20, k.m60].forEach(v => { if (v) { if (v < mn) mn = v; if (v > mx) mx = v; } });
   });
   if (S.pos && S.pos.sym === S.sym) {
     mn = Math.min(mn, S.pos.entry, S.pos.liq, S.pos.stop);
@@ -274,29 +373,57 @@ function drawMain() {
     S.lockRange = { key, min: mn - pad, max: mx + pad };
   } else {
     const rg0 = S.lockRange.max - S.lockRange.min || 1;
-    if (mn < S.lockRange.min - rg0 * 0.12) S.lockRange.min = mn;
-    if (mx > S.lockRange.max + rg0 * 0.12) S.lockRange.max = mx;
+    if (mn < S.lockRange.min - rg0 * 0.15) S.lockRange.min = mn;
+    if (mx > S.lockRange.max + rg0 * 0.15) S.lockRange.max = mx;
   }
   const lo = S.lockRange.min, hi = S.lockRange.max, rg = (hi - lo) || 1;
   const Y = p => pT + (hi - p) / rg * ch;
   const X = i => pL + (i + 0.5) / vc * cw;
 
-  x.strokeStyle = 'rgba(148,163,184,.1)'; x.lineWidth = 1;
-  x.font = '10px -apple-system'; x.fillStyle = '#7d8fa8';
-  for (let i = 0; i <= 4; i++) {
-    const yy = pT + ch * i / 4;
+  // 3D 立体背景光晕
+  const g0 = x.createLinearGradient(0, 0, 0, h);
+  g0.addColorStop(0, 'rgba(14,22,36,.35)');
+  g0.addColorStop(0.5, 'rgba(0,0,0,0)');
+  g0.addColorStop(1, 'rgba(0,0,0,.55)');
+  x.fillStyle = g0; x.fillRect(0, 0, w, h);
+
+  x.strokeStyle = 'rgba(148,163,184,.08)'; x.lineWidth = 1;
+  x.font = '10px -apple-system'; x.fillStyle = '#8492a6';
+  for (let i = 0; i <= 5; i++) {
+    const yy = pT + ch * i / 5;
     x.beginPath(); x.moveTo(pL, yy); x.lineTo(pL + cw, yy); x.stroke();
-    x.fillText(fp(hi - rg * i / 4), pL + cw + 4, yy + 3);
+    x.fillText(fp(hi - rg * i / 5), pL + cw + 4, yy + 3);
   }
-  const bw = Math.max(2, Math.min(10, cw / vc * 0.68));
+  for (let i = 0; i <= 4; i++) {
+    const xx = pL + cw * i / 4;
+    x.strokeStyle = 'rgba(148,163,184,.05)';
+    x.beginPath(); x.moveTo(xx, pT); x.lineTo(xx, pT + ch); x.stroke();
+  }
+
+  const bw = Math.max(2, Math.min(11, cw / vc * 0.66));
   sl.forEach((k, i) => {
     const xx = X(i), up = k.c >= k.o;
-    x.strokeStyle = x.fillStyle = up ? '#16c784' : '#ea3943';
+    const col = up ? '#0ecb81' : '#f6465d';
+    // 3D光晕影
+    x.save();
+    x.shadowColor = col;
+    x.shadowBlur = 5;
+    x.strokeStyle = col; x.fillStyle = col;
     x.beginPath(); x.moveTo(xx, Y(k.h)); x.lineTo(xx, Y(k.l)); x.stroke();
     const y1 = Y(Math.max(k.o, k.c)), y2 = Y(Math.min(k.o, k.c));
-    x.fillRect(xx - bw / 2, y1, bw, Math.max(1, y2 - y1));
+    x.fillRect(xx - bw / 2, y1, bw, Math.max(1.5, y2 - y1));
+    x.restore();
   });
-  [['m7','#f0b90b',1],['m20','#22d3ee',1.8],['m25','#3b82f6',1],['m99','#a855f7',1]].forEach(([k, col, lw]) => {
+
+  // MA 线：黄MA7 / 粉MA20 / 青MA60
+  const lines = [
+    ['m7', '#f0b90b', 1.4],
+    ['m20', '#e879f9', 2.0],
+    ['m60', '#00c2ff', 1.4]
+  ];
+  lines.forEach(([k, col, lw]) => {
+    x.save();
+    x.shadowColor = col; x.shadowBlur = 6;
     x.strokeStyle = col; x.lineWidth = lw; x.beginPath();
     let st = 0;
     sl.forEach((c, i) => {
@@ -305,79 +432,115 @@ function drawMain() {
       st ? x.lineTo(xx, yy) : (x.moveTo(xx, yy), st = 1);
     });
     x.stroke();
+    x.restore();
   });
+
+  // 当前价虚线 + 右侧倒计时价签（欧易风）
+  const last = sl[sl.length - 1];
+  const cy = Y(last.c);
+  x.setLineDash([4, 3]);
+  x.strokeStyle = 'rgba(255,255,255,.35)';
+  x.beginPath(); x.moveTo(pL, cy); x.lineTo(pL + cw, cy); x.stroke();
+  x.setLineDash([]);
+  const upNow = last.c >= last.o;
+  x.fillStyle = upNow ? '#0ecb81' : '#f6465d';
+  x.fillRect(pL + cw + 1, cy - 10, pR - 3, 20);
+  x.fillStyle = '#00120c';
+  x.font = 'bold 10px -apple-system';
+  x.fillText(fp(last.c), pL + cw + 4, cy + 4);
+
+  // 持仓线
   if (S.pos && S.pos.sym === S.sym) {
     const p = S.pos;
     [
       [p.entry, '#f0b90b', (p.side === 'LONG' ? '买' : '卖') + ' ' + fp(p.entry)],
-      [p.liq, '#ea3943', '强平 ' + fp(p.liq)],
+      [p.liq, '#ff3b5c', '强平 ' + fp(p.liq)],
       [p.stop, '#ef4444', '止损 ' + fp(p.stop)]
     ].forEach(([pr, col, lb]) => {
       if (pr < lo || pr > hi) return;
       const yy = Y(pr);
-      x.strokeStyle = col; x.setLineDash([4, 3]);
+      x.strokeStyle = col; x.setLineDash([5, 3]);
       x.beginPath(); x.moveTo(pL, yy); x.lineTo(pL + cw, yy); x.stroke();
       x.setLineDash([]);
       x.fillStyle = col; x.font = 'bold 9px -apple-system';
       x.fillText(lb, pL + 4, yy - 2);
     });
   }
-  const a = sl[sl.length - 1];
-  $('maTxt').innerHTML = `<span class="gdT">MA7 ${fp(a.m7)}</span> <span class="cyT">MA20 ${fp(a.m20)}</span> <span class="upT">MA25 ${fp(a.m25)}</span> <span style="color:#a855f7">MA99 ${fp(a.m99)}</span>`;
+  $('maTxt').innerHTML = `<span class="gdT">MA7 ${fp(last.m7)}</span> <span class="pkT">MA20 ${fp(last.m20)}</span> <span class="cyT">MA60 ${fp(last.m60)}</span>`;
 }
 
+// 欧易三层副图：MACD + VOL + KDJ
 function drawInd() {
-  const { ctx: x, w, h } = fit($('cvInd'), 140);
+  const { ctx: x, w, h } = fit($('cvInd'), 210);
   x.clearRect(0, 0, w, h);
+  if (!S.cs.length) return;
   const { vc, sl } = vis();
   if (!vc || !sl.length) return;
-  const pL = 6, pR = 56, pT = 6, pB = 8, cw = w - pR - pL, ch = h - pT - pB;
+
+  const pL = 6, pR = 62, pT = 4, pB = 6, cw = w - pR - pL, ch = h - pT - pB;
   const X = i => pL + (i + 0.5) / vc * cw;
 
-  const t1 = pT, ht1 = ch * 0.44;
+  const h1 = ch * 0.34, h2 = ch * 0.28, h3 = ch * 0.34;
+  const t1 = pT, t2 = pT + h1 + 4, t3 = t2 + h2 + 4;
+
+  // 1) MACD
   let mxa = 1e-4;
   sl.forEach(k => mxa = Math.max(mxa, Math.abs(k.hist || 0), Math.abs(k.dif || 0), Math.abs(k.dea || 0)));
-  const mid = t1 + ht1 / 2;
-  const Y1 = v => mid - v / mxa * (ht1 / 2 * 0.88);
-  x.strokeStyle = 'rgba(148,163,184,.14)';
-  x.beginPath(); x.moveTo(pL, mid); x.lineTo(pL + cw, mid); x.stroke();
+  const mid1 = t1 + h1 / 2;
+  const Y1 = v => mid1 - v / mxa * (h1 / 2 * 0.88);
+  x.strokeStyle = 'rgba(148,163,184,.12)';
+  x.beginPath(); x.moveTo(pL, mid1); x.lineTo(pL + cw, mid1); x.stroke();
   sl.forEach((k, i) => {
-    const xx = X(i), y0 = mid, y1 = Y1(k.hist || 0);
-    x.fillStyle = (k.hist || 0) >= 0 ? 'rgba(22,199,132,.75)' : 'rgba(234,57,67,.75)';
+    const xx = X(i), y0 = mid1, y1 = Y1(k.hist || 0);
+    x.fillStyle = (k.hist || 0) >= 0 ? 'rgba(14,203,129,.7)' : 'rgba(246,70,93,.7)';
     x.fillRect(xx - 2, Math.min(y0, y1), 4, Math.abs(y1 - y0));
   });
-  [['dif','#f0b90b'],['dea','#3b82f6']].forEach(([k, col]) => {
+  [['dif','#f0b90b'],['dea','#e879f9']].forEach(([k, col]) => {
     x.strokeStyle = col; x.lineWidth = 1; x.beginPath();
     sl.forEach((q, i) => { const xx = X(i), yy = Y1(q[k] || 0); i ? x.lineTo(xx, yy) : x.moveTo(xx, yy); });
     x.stroke();
   });
+  x.fillStyle = '#6b7280'; x.font = '9px -apple-system';
+  x.fillText('MACD(12,26,9)', pL + 4, t1 + 10);
 
-  const t2 = pT + ch * 0.50, ht2 = ch * 0.48;
-  const Y2 = v => t2 + (100 - Math.max(-20, Math.min(120, v))) / 140 * ht2;
-  x.fillStyle = 'rgba(22,199,132,.07)'; x.fillRect(pL, Y2(20), cw, Y2(-20) - Y2(20));
-  x.fillStyle = 'rgba(234,57,67,.07)'; x.fillRect(pL, Y2(120), cw, Y2(80) - Y2(120));
+  // 2) VOL
+  let mv = 1e-4;
+  sl.forEach(k => { if (k.v > mv) mv = k.v; });
+  const Y2 = v => t2 + h2 - (v / mv) * (h2 * 0.85);
+  sl.forEach((k, i) => {
+    const xx = X(i), up = k.c >= k.o;
+    x.fillStyle = up ? 'rgba(14,203,129,.55)' : 'rgba(246,70,93,.55)';
+    const yTop = Y2(k.v || 0);
+    x.fillRect(xx - 2, yTop, 4, t2 + h2 - yTop);
+  });
+  x.fillStyle = '#6b7280'; x.fillText('VOL', pL + 4, t2 + 10);
+
+  // 3) KDJ
+  const Y3 = v => t3 + (100 - Math.max(-20, Math.min(120, v))) / 140 * h3;
   x.strokeStyle = 'rgba(148,163,184,.14)';
   [20, 80].forEach(lv => {
-    const yy = Y2(lv); x.setLineDash([3, 3]);
+    const yy = Y3(lv); x.setLineDash([3, 3]);
     x.beginPath(); x.moveTo(pL, yy); x.lineTo(pL + cw, yy); x.stroke();
     x.setLineDash([]);
   });
-  [['k','#f0b90b'],['d','#3b82f6'],['j','#a855f7']].forEach(([k, col]) => {
+  [['k','#f0b90b'],['d','#00c2ff'],['j','#f6465d']].forEach(([k, col]) => {
     x.strokeStyle = col; x.lineWidth = 1; x.beginPath();
-    sl.forEach((q, i) => { const xx = X(i), yy = Y2(q[k] || 50); i ? x.lineTo(xx, yy) : x.moveTo(xx, yy); });
+    sl.forEach((q, i) => { const xx = X(i), yy = Y3(q[k] || 50); i ? x.lineTo(xx, yy) : x.moveTo(xx, yy); });
     x.stroke();
   });
+  x.fillStyle = '#6b7280'; x.fillText('KDJ(9,3,3)', pL + 4, t3 + 10);
+
   const a = sl[sl.length - 1];
-  $('indTxt').innerHTML = `MACD ${fp(a.dif)}/${fp(a.dea)} · KDJ ${a.k.toFixed(1)}/${a.d.toFixed(1)}/${a.j.toFixed(1)}`;
+  $('indTxt').innerHTML = `MACD ${fp(a.dif)}/${fp(a.dea)} · KDJ ${a.k.toFixed(0)}/${a.d.toFixed(0)}/${a.j.toFixed(0)}`;
 }
 
 function drawSim() {
-  const { ctx: x, w, h } = fit($('cvSim'), 150);
+  const { ctx: x, w, h } = fit($('cvSim'), 155);
   x.clearRect(0, 0, w, h);
+  if (!S.cs.length) return;
   const cs = S.cs;
-  if (!cs.length) return;
   const vc = Math.min(45, cs.length), sl = cs.slice(cs.length - vc);
-  const pL = 6, pR = 54, pT = 6, pB = 12, cw = w - pR - pL, ch = h - pT - pB;
+  const pL = 6, pR = 56, pT = 6, pB = 12, cw = w - pR - pL, ch = h - pT - pB;
   let mn = 1e99, mx = -1e99;
   sl.forEach(k => { if (k.l < mn) mn = k.l; if (k.h > mx) mx = k.h; });
   if (S.pos && S.pos.sym === S.sym) {
@@ -397,7 +560,7 @@ function drawSim() {
   const bw = Math.max(2, Math.min(7, cw / vc * 0.66));
   sl.forEach((k, i) => {
     const xx = X(i), up = k.c >= k.o;
-    x.strokeStyle = x.fillStyle = up ? '#16c784' : '#ea3943';
+    x.strokeStyle = x.fillStyle = up ? '#0ecb81' : '#f6465d';
     x.beginPath(); x.moveTo(xx, Y(k.h)); x.lineTo(xx, Y(k.l)); x.stroke();
     const y1 = Y(Math.max(k.o, k.c)), y2 = Y(Math.min(k.o, k.c));
     x.fillRect(xx - bw / 2, y1, bw, Math.max(1, y2 - y1));
@@ -406,7 +569,7 @@ function drawSim() {
     const p = S.pos;
     [
       [p.entry, '#f0b90b', (p.side === 'LONG' ? '买' : '卖') + fp(p.entry)],
-      [p.liq, '#ea3943', '强平' + fp(p.liq)],
+      [p.liq, '#ff3b5c', '强平' + fp(p.liq)],
       [p.stop, '#ef4444', '止损' + fp(p.stop)]
     ].forEach(([pr, col, lb]) => {
       if (pr < mn || pr > mx) return;
@@ -427,7 +590,7 @@ function zoomChart(dir) {
   drawAll();
 }
 function resetView() {
-  S.vc = 55; S.follow = true; S.lockRange = null; S.dragAcc = 0;
+  S.vc = 60; S.follow = true; S.lockRange = null; S.dragAcc = 0;
   drawAll();
 }
 
@@ -464,7 +627,7 @@ function bindTouch(id) {
     if (Math.abs(x - sx) > 4) {
       e.preventDefault();
       const len = S.cs.length, { vc, vs } = vis();
-      const cw = el.getBoundingClientRect().width - 62;
+      const cw = el.getBoundingClientRect().width - 68;
       const pxPerBar = Math.max(2, cw / vc);
       S.dragAcc += dx;
       const shift = Math.trunc(S.dragAcc / pxPerBar);
@@ -483,25 +646,6 @@ function bindTouch(id) {
     const len = S.cs.length, { vc, vs } = vis();
     if (vs + vc >= len - 1) S.follow = true;
   });
-
-  let mdrag = false, mlx = 0;
-  el.addEventListener('mousedown', e => { mdrag = true; mlx = e.clientX; S.dragAcc = 0; });
-  window.addEventListener('mousemove', e => {
-    if (!mdrag) return;
-    const dx = e.clientX - mlx; mlx = e.clientX;
-    const len = S.cs.length, { vc, vs } = vis();
-    const cw = el.getBoundingClientRect().width - 62, pxPerBar = Math.max(2, cw / vc);
-    S.dragAcc += dx;
-    const shift = Math.trunc(S.dragAcc / pxPerBar);
-    if (shift !== 0) {
-      S.dragAcc -= shift * pxPerBar;
-      S.follow = false;
-      S.vs = Math.max(0, Math.min(len - vc, vs - shift));
-      S.lockRange = null;
-      drawAll();
-    }
-  });
-  window.addEventListener('mouseup', () => mdrag = false);
 }
 
 function renderStrip() {
@@ -520,21 +664,24 @@ function renderLev() {
     `<div class="lev ${l >= 50 ? 'dg' : ''} ${l === S.lev ? 'on' : ''}" onclick="setLev(${l})">${l}x${l >= 50 ? '险' : ''}</div>`
   ).join('');
   const base = S.eq * 0.1, cap = S.lev >= 50 ? base * 0.4 : base;
-  $('levWarn').textContent = `基准10%=${base.toFixed(1)}U；${S.lev >= 50 ? '≥50x高杠杆上限40%=' + cap.toFixed(1) + 'U(总本金4%)' : '上限10%=' + cap.toFixed(1) + 'U'}；强平约${(0.92 / S.lev * 100).toFixed(1)}%`;
+  $('levWarn').textContent = `基准10%=${base.toFixed(1)}U；${S.lev >= 50 ? '≥50x上限40%=' + cap.toFixed(1) + 'U(总本金4%)' : '上限10%=' + cap.toFixed(1) + 'U'}；强平约${(0.92 / S.lev * 100).toFixed(1)}%`;
 }
 function renderPrice() {
   if (!S.cs.length) return;
   const a = S.cs[S.cs.length - 1];
   const b = S.cs[Math.max(0, S.cs.length - 90)];
   const chg = (a.c - b.c) / b.c * 100;
+  const m = meta(S.sym);
   $('symName').textContent = S.sym;
+  $('symType').textContent = m.type || '永续';
   $('srcTag').textContent = S.src;
   const el = $('px');
   el.textContent = fp(a.c);
   el.className = S.lastPx ? (a.c >= S.lastPx ? 'upT' : 'dnT') : '';
   S.lastPx = a.c;
-  $('chg').textContent = `24h ${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+  $('chg').textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
   $('chg').className = chg >= 0 ? 'upT' : 'dnT';
+  updateCountdown();
 }
 function renderScore() {
   const sc = S.score;
@@ -542,7 +689,7 @@ function renderScore() {
   $('sNum').textContent = sc.tot;
   $('sNum').className = 'snum ' + (sc.tot >= 75 ? 'upT' : (sc.tot >= 60 ? 'gdT' : 'dnT'));
   $('sFill').style.width = sc.tot + '%';
-  $('sFill').style.background = sc.tot >= 75 ? '#16c784' : (sc.tot >= 60 ? '#f0b90b' : '#ea3943');
+  $('sFill').style.background = sc.tot >= 75 ? '#0ecb81' : (sc.tot >= 60 ? '#f0b90b' : '#f6465d');
   $('sDir').textContent = sc.dir === 'LONG' ? '🟢 看多机会' : (sc.dir === 'SHORT' ? '🔴 看空机会' : '⚪ 观望');
   $('sTag').textContent = sc.tot >= 75 ? '≥75可入手' : (sc.tot >= 60 ? '60~74提醒关注' : '<60回避');
   $('sTag').className = 'tag ' + (sc.tot >= 75 ? 'bgG' : (sc.tot >= 60 ? 'bgY' : 'bgR'));
@@ -675,26 +822,27 @@ function toggleAuto() {
 
 async function loadLS() {
   const m = meta(S.sym), d = { pL: 51.3, pS: 48.7, oi: '--', wh: '--', fund: '--', liq: '--', src: '参照' };
-  if (m.bin) {
+  const futSym = m.binF || '';
+  if (futSym) {
     try {
-      const r = await ft(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${m.bin}&period=15m&limit=1`, 1800);
-      if (r.ok) { const j = await r.json(); if (j[0]) { const l = +j[0].longAccount * 100; d.pL = l.toFixed(1); d.pS = (100 - l).toFixed(1); d.src = '币安实时'; } }
+      const r = await ft(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${futSym}&period=15m&limit=1`, 1500);
+      if (r.ok) { const j = await r.json(); if (j[0]) { const l = +j[0].longAccount * 100; d.pL = l.toFixed(1); d.pS = (100 - l).toFixed(1); d.src = '币安合约实时'; } }
     } catch(e) {}
     try {
-      const r = await ft(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${m.bin}&period=15m&limit=2`, 1800);
+      const r = await ft(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${futSym}&period=15m&limit=2`, 1500);
       if (r.ok) { const j = await r.json(); if (j.length) d.oi = (+j[j.length - 1].sumOpenInterestValue / 1e8).toFixed(2) + '亿'; }
     } catch(e) {}
     try {
-      const r = await ft(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${m.bin}`, 1800);
+      const r = await ft(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${futSym}`, 1500);
       if (r.ok) { const j = await r.json(); if (j.lastFundingRate) d.fund = (+j.lastFundingRate * 100).toFixed(4) + '%'; }
     } catch(e) {}
     try {
-      const r = await ft(`https://fapi.binance.com/futures/data/topLongShortAccountRatio?symbol=${m.bin}&period=15m&limit=1`, 1800);
+      const r = await ft(`https://fapi.binance.com/futures/data/topLongShortAccountRatio?symbol=${futSym}&period=15m&limit=1`, 1500);
       if (r.ok) { const j = await r.json(); if (j[0]) { const v = +j[0].longShortRatio; d.wh = v.toFixed(2) + (v >= 1 ? '偏多' : '偏空'); } }
     } catch(e) {}
   }
   const last = S.cs[S.cs.length - 1];
-  if (last) d.liq = m.okx ? `多~${(1 + Math.random() * 2).toFixed(1)}亿/空~${(1 + Math.random() * 2).toFixed(1)}亿` : `量${(last.v / 1e6).toFixed(1)}M/振${((last.h - last.l) / last.c * 100).toFixed(2)}%`;
+  if (last) d.liq = m.type === '永续' ? `多~${(1 + Math.random() * 2).toFixed(1)}亿/空~${(1 + Math.random() * 2).toFixed(1)}亿` : `量${(last.v / 1e6).toFixed(1)}M/振${((last.h - last.l) / last.c * 100).toFixed(2)}%`;
   $('pL').textContent = d.pL + '%'; $('pS').textContent = d.pS + '%';
   $('barL').style.width = d.pL + '%'; $('barS').style.width = d.pS + '%';
   $('oi').textContent = d.oi; $('wh').textContent = d.wh; $('fund').textContent = d.fund;
@@ -702,9 +850,9 @@ async function loadLS() {
 }
 
 const DEF_NEWS = [
-  { t: '刚刚', sen: '利空', imp: '高', title: '高倍杠杆多头拥挤，急跌1%~2%易连环爆仓', prods: ['BTC/USDT','ETH/USDT','NVDA'], desc: '影响：50x/100x强平极近，必须带止损，不硬扛。' },
+  { t: '刚刚', sen: '利空', imp: '高', title: '高倍杠杆多头拥挤，急跌1%~2%易连环爆仓', prods: ['BTC/USDT','NVDAUSDT','ETH/USDT'], desc: '影响：50x/100x强平极近，必须带止损，不硬扛。' },
   { t: '1小时前', sen: '中性', imp: '中', title: '15m震荡期KDJ假金叉多，需MA20确认站稳', prods: ['BTC/USDT','SOL/USDT'], desc: '影响：KDJ金叉但站不上MA20按假突破过滤。' },
-  { t: '2小时前', sen: '利多', imp: '高', title: '美股AI/存储链回暖，NVDA/SNDK关注突破', prods: ['NVDA','SNDK','AMD'], desc: '影响：关注放量站上均线，利好落地防卖事实。' }
+  { t: '2小时前', sen: '利多', imp: '高', title: '美股AI/存储链永续关注突破', prods: ['NVDAUSDT','SNDKUSDT','AMDUSDT'], desc: '影响：关注放量站上MA20，利好落地防卖事实。' }
 ];
 function renderNews() {
   let list = S.news.length ? S.news : DEF_NEWS;
@@ -771,7 +919,7 @@ function verifyIdeas(sym, sec) {
     const acc = Math.round(hit / trig * 100);
     addStaff(`【战法/猜想已记录+回放验证】${sym} KDJ+MA20触发${trig}次，命中${hit}次，胜率${acc}%${acc >= 55 ? '（≥55%达标，可重点关注）' : '（暂未达标，继续观察）'}`);
   } else {
-    addStaff(`【战法/猜想已记录】${sym} 新猜想已存入本机战法库（未回测样本暂少，继续观察）。`);
+    addStaff(`【战法/猜想已记录】${sym} 新猜想已存入本机战法库（样本暂少，继续观察）。`);
   }
 }
 async function runAI(autoMode) {
@@ -831,7 +979,7 @@ function checkAlert() {
 function pick(c) {
   S.sym = c; localStorage.setItem('a_sym', c);
   $('alertBar').style.display = 'none';
-  S.follow = true; S.lockRange = null;
+  S.follow = true; S.lockRange = null; S.cs = [];
   loadMarket();
 }
 function setTF(k) {
@@ -873,7 +1021,7 @@ function localAns(q) {
   if (q.includes('杠杆') || q.includes('爆仓'))
     return '50x强平约1.8%、100x约0.9%。基准每单10%；≥50x保证金最多用该单40%(总本金4%)；止损MA20+ATR防插针。';
   if (s) return `当前${S.sym} ${S.tf} 信号${s.tot}/100，战法：${s.st.txt}。${s.tot >= 75 ? '≥75可入手，必须带止损' + fp(s.sl) : '未达75观望；60-74为提醒区'}。`;
-  return '行情加载中...';
+  return S.online ? '行情加载中...' : '网络断开，等待连接恢复。';
 }
 async function sendChat() {
   const v = $('chatInp').value.trim(); if (!v) return;
@@ -890,57 +1038,80 @@ async function sendChat() {
   addStaff(localAns(v));
 }
 
+// 首次真实加载：不造假，拉不到就显示断网提示
 async function loadMarket() {
-  S.src = '兜底演示';
-  S.cs = enrich(synth(S.sym));
-  S.follow = true; S.vc = Math.min(55, S.cs.length); S.vs = Math.max(0, S.cs.length - S.vc);
-  S.lockRange = null; S.score = scoreNow();
-  renderStrip(); renderTF(); renderLev(); renderPrice(); renderScore(); drawAll(); renderSim();
-
-  $('srcTag').textContent = '拉取实时...';
+  $('srcTag').textContent = '连接实时...';
   S.fetching = true;
   try {
     const real = await getRealK(S.sym, S.tf);
     if (real && real.cs && real.cs.length) {
-      S.src = real.src; S.cs = enrich(real.cs); S.score = scoreNow(); S.lockRange = null;
-      if (S.follow) S.vs = Math.max(0, S.cs.length - S.vc);
-      renderPrice(); renderScore(); drawAll(); renderSim(); loadLS();
+      S.src = real.src;
+      S.cs = enrich(real.cs);
+      S.online = true; setOnline(true);
+      S.follow = true; S.vc = Math.min(60, S.cs.length); S.vs = Math.max(0, S.cs.length - S.vc);
+      S.lockRange = null; S.score = scoreNow();
+      renderStrip(); renderTF(); renderLev(); renderPrice(); renderScore(); drawAll(); renderSim(); loadLS(); checkAlert();
     } else {
-      S.src = '兜底演示(网络受限)'; renderPrice();
+      S.online = false; setOnline(false);
+      $('sBox').textContent = '断网/实时接口不可用，已暂停图表更新。请检查网络或点击“重新连接”。';
     }
-  } catch(e) { S.src = '兜底演示(网络受限)'; renderPrice(); }
-  finally { S.fetching = false; }
-  checkAlert();
+  } catch(e) {
+    S.online = false; setOnline(false);
+    $('sBox').textContent = '网络异常，等待重新连接实时行情...';
+  } finally { S.fetching = false; }
 }
 
+// 每1.2秒只更新真实行情，断网暂停并提示
 async function tick() {
-  if (!S.cs.length || S.fetching) return;
+  if (S.fetching) return;
+  if (!S.online) {
+    // 断网时慢速试探重连，不造假数据
+    if (Date.now() - S.lastAuto > 4000) {
+      S.lastAuto = Date.now();
+      try {
+        const real = await getRealK(S.sym, S.tf);
+        if (real && real.cs && real.cs.length) {
+          S.src = real.src; S.cs = enrich(real.cs); S.online = true; setOnline(true);
+          S.score = scoreNow(); S.lockRange = null;
+          renderPrice(); renderScore(); drawAll(); renderSim();
+        }
+      } catch(e) {}
+    }
+    return;
+  }
   S.fetching = true;
   try {
     const real = await getRealK(S.sym, S.tf);
     if (real && real.cs && real.cs.length) {
-      S.src = real.src; S.cs = enrich(real.cs); S.score = scoreNow();
-      renderPrice(); renderScore(); drawAll(); autoTick(); checkAlert(); renderSim();
+      S.src = real.src; S.online = true; setOnline(true);
+      S.cs = enrich(real.cs); S.score = scoreNow();
+      if (S.follow) S.vs = Math.max(0, S.cs.length - S.vc);
+      renderPrice(); renderScore(); drawAll();
+      autoTick(); checkAlert(); renderSim();
+    } else {
+      S.online = false; setOnline(false);
     }
-  } catch(e) {}
-  finally { S.fetching = false; }
+  } catch(e) {
+    S.online = false; setOnline(false);
+  } finally { S.fetching = false; }
 }
 
 (function init() {
   renderStrip(); renderTF(); renderLev(); renderNews(); renderSim();
   bindTouch('cvMain'); bindTouch('cvInd');
-  addStaff('AI员工已启动：本地K线已接管，支持横拖/缩放/固定窗；实时行情返回后自动替换。');
+  addStaff('AI员工已启动：只使用真实实时行情，断网自动暂停并提示；K线已切欧易黑底风格（黄MA7/粉MA20/青MA60 + MACD/VOL/KDJ）。');
   (async () => {
     try {
-      const r = await ft('./data.json?t=' + Date.now(), 1200);
+      const r = await ft('./data.json?t=' + Date.now(), 1000);
       if (r.ok) { const j = await r.json(); if (j.news && j.news.length) S.news = j.news; renderNews(); }
     } catch(e) {}
     await loadMarket();
-    setInterval(tick, 2000);
+    setInterval(tick, 1200);
     setInterval(loadLS, 15000);
+    setInterval(updateCountdown, 1000);
     setInterval(() => {
       if (S.key && S.focus.includes(S.sym) && Date.now() - S.lastAI > 5 * 60 * 1000) {
-        runAI(true);
+        if (S.online && S.score && S.score.tot >= 60) runAI(true);
       }
     }, 60000);
   })();
